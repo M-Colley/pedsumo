@@ -42,12 +42,35 @@ def load_transformers_pipeline(model_name: str):
     return pipeline(model=model_name, device=device)
 
 
-# we need to import some python modules from the $SUMO_HOME/tools directory
-if 'SUMO_HOME' in os.environ:
-    tools = os.path.join(os.environ['SUMO_HOME'], 'tools')
-    sys.path.append(tools)
-else:
-    sys.exit("please declare environment variable 'SUMO_HOME'")
+def resolve_sumo_environment() -> None:
+    """Ensure ``SUMO_HOME`` and its ``tools`` directory are configured.
+
+    Falls back to the ``eclipse-sumo`` Python package when ``SUMO_HOME`` is unset or points at a
+    directory that no longer exists, while preserving pre-injected ``traci``/``sumolib`` stubs in
+    unit tests.
+    """
+    sumo_home = os.environ.get("SUMO_HOME", "")
+    if not (sumo_home and os.path.isdir(sumo_home)):
+        if importlib.util.find_spec("sumo") is not None:
+            import sumo  # type: ignore[import-not-found]
+
+            pkg_home = getattr(sumo, "SUMO_HOME", "")
+            if pkg_home and os.path.isdir(pkg_home):
+                sumo_home = pkg_home
+                os.environ["SUMO_HOME"] = sumo_home
+    if sumo_home and os.path.isdir(sumo_home):
+        tools = os.path.join(sumo_home, "tools")
+        if tools not in sys.path:
+            sys.path.append(tools)
+        return
+    if "traci" in sys.modules and "sumolib" in sys.modules:
+        return
+    if importlib.util.find_spec("traci") is not None and importlib.util.find_spec("sumolib") is not None:
+        return
+    sys.exit("please declare environment variable 'SUMO_HOME' or install 'eclipse-sumo'")
+
+
+resolve_sumo_environment()
 from sumolib import checkBinary     # Checks for the binary in environ vars
 import traci
 
@@ -97,44 +120,44 @@ def get_options():
                             help="Defines the amount of seconds simulated, after which the simulation will terminate. "
                                  "Does not equal real time seconds. A value of 3600 would mean that one hour would get "
                                  "simulated.")
-    arg_parser.add_argument("--routing-threads", dest="routing_threads", type=str,
+    arg_parser.add_argument("--routing-threads", dest="routing_threads", type=int,
                             help="Activates routing multithreading. Needs number of cores to utilize.")
-    arg_parser.add_argument("--rerouting-threads", dest="rerouting_threads", type=str,
+    arg_parser.add_argument("--rerouting-threads", dest="rerouting_threads", type=int,
                             help="Activates rerouting multithreading. Needs number of cores to utilize.")
     loop_group.add_argument("-l", "--loop", action="store_true", dest="loop", default=False,
                             help="run the simulation multiple times in a row, looping through av_density, ehmi_density "
                                  "and base_automated_vehicle_defiance.")
-    loop_group.add_argument("--av_step_size", dest="av_step_size", type=float, default=default_step_size,
+    loop_group.add_argument("--av_step_size", dest="av_step_size", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_step_size) + ". Only useful when the --loop option is set. "
                                  "Defines the step size for the density of automated vehicles in the loop. "
                                  "Value should be between 0.0 and 1.0 as float. "
                                  "Setting this value to exactly 0.0 disables looping over av_density instead. ")
-    loop_group.add_argument("--ehmi_step_size", dest="ehmi_step_size", type=float, default=default_step_size,
+    loop_group.add_argument("--ehmi_step_size", dest="ehmi_step_size", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_step_size) + ". Only useful when the --loop option is set. "
                                  "Defines the step size for the density of automated vehicles with ehmi in the loop. "
                                  "Value should be between 0.0 and 1.0 as float. "
                                  "Setting this value to exactly 0.0 disables looping over ehmi_density instead. ")
-    loop_group.add_argument("--defiance_step_size", dest="defiance_step_size", type=float, default=default_step_size,
+    loop_group.add_argument("--defiance_step_size", dest="defiance_step_size", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_step_size) + ". Only useful when the --loop option is set. "
                                  "Defines the step size for the base automated vehicle defiance in the loop."
                                  "Value should be between 0.0 and 1.0 as float."
                                  "Setting this value to exactly 0.0 disables looping over this variable instead.")
 
-    loop_group.add_argument("--density", dest="start_density", type=float, default=default_value,
+    loop_group.add_argument("--density", dest="start_density", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_value) + ". "
                                  "Only useful when combined with the --loop option. Defines the lower bound for the "
                                  "used av_density in the loop. Value should be between 0.0 and 1.0 as float.")
-    loop_group.add_argument("--defiance", dest="start_defiance", type=float, default=default_value,
+    loop_group.add_argument("--defiance", dest="start_defiance", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_value) + ". "
                                  "Only useful when combined with the --loop option. Defines the lower bound for the "
                                  "used base_automated_vehicle_defiance in the loop. "
                                  "Value should be between 0.0 and 1.0 as float.")
-    loop_group.add_argument("--ehmi", dest="start_ehmi", type=float, default=default_value,
+    loop_group.add_argument("--ehmi", dest="start_ehmi", type=float, default=None,
                             choices=FloatRange(0.0, 1.0),
                             help="default = " + str(default_value) + ". "
                                  "Only useful when combined with the --loop option."
@@ -153,14 +176,34 @@ def get_options():
 
     args = arg_parser.parse_args()
 
-    if (args.loop is False) and ((id(args.start_density) != id(default_value))
-                                 or (id(args.start_defiance) != id(default_value))
-                                 or (id(args.start_ehmi) != id(default_value))
-                                 or (id(args.av_step_size) != id(default_step_size))
-                                 or (id(args.ehmi_step_size) != id(default_step_size))
-                                 or (id(args.defiance_step_size) != id(default_step_size))):
+    loop_specific_values = (
+        args.start_density,
+        args.start_defiance,
+        args.start_ehmi,
+        args.av_step_size,
+        args.ehmi_step_size,
+        args.defiance_step_size,
+    )
+    if not args.loop and any(value is not None for value in loop_specific_values):
         arg_parser.error("--loop is required when setting loop specific variables such as "
                          "--density, --defiance or --av_step_size")
+    if args.routing_threads is not None and args.routing_threads < 1:
+        arg_parser.error("--routing-threads must be at least 1")
+    if args.rerouting_threads is not None and args.rerouting_threads < 1:
+        arg_parser.error("--rerouting-threads must be at least 1")
+
+    if args.start_density is None:
+        args.start_density = default_value
+    if args.start_defiance is None:
+        args.start_defiance = default_value
+    if args.start_ehmi is None:
+        args.start_ehmi = default_value
+    if args.av_step_size is None:
+        args.av_step_size = default_step_size
+    if args.ehmi_step_size is None:
+        args.ehmi_step_size = default_step_size
+    if args.defiance_step_size is None:
+        args.defiance_step_size = default_step_size
     return args
 
 
@@ -197,6 +240,7 @@ def generate_pedestrian_attributes(ped_id: str):
 
     :param ped_id: pedestrian id obtained from traci.person.getIDList()
     """
+    cf.sync_attribute_dfvs()
     ped_dict_entry = {}
     attribute_defiance_factor = 1.0
     # iterate through every attribute category
@@ -617,17 +661,21 @@ def check_for_dangerous_situation(closest_vehicle: str) -> bool:
 
     :param closest_vehicle: vehicle string ID of the closest vehicle to the crossing
     """
+    if not closest_vehicle:
+        return False
     speed = traci.vehicle.getSpeed(closest_vehicle)
+    if speed <= 0.0:
+        return False
+    emergency_decel = traci.vehicle.getEmergencyDecel(closest_vehicle)
+    if emergency_decel <= 0.0:
+        return True
     reaction_distance = speed * cf.driver_reaction_time
-    breaking_distance = pow(speed, 2) / (2 * traci.vehicle.getEmergencyDecel(closest_vehicle))
+    breaking_distance = pow(speed, 2) / (2 * emergency_decel)
     stopping_distance = reaction_distance + breaking_distance
 
     lane = traci.vehicle.getLaneID(closest_vehicle)
     distance_to_crossing = traci.lane.getLength(lane) - traci.vehicle.getLanePosition(closest_vehicle)
-    if stopping_distance >= distance_to_crossing:
-        return True
-    else:
-        return False
+    return stopping_distance >= distance_to_crossing
 
 def generate_prompt_for_crossing_decision(pedestrian: str, waiting_pedestrians: dict[str, int], present_pedestrians: set[str], crossing: str, closest_vehicle: str, group_size: int, lowest_ttc_total: float, ehmi: set[str]) -> str:
     """
@@ -702,6 +750,8 @@ def run():
             sys.exit(str(import_error))
 
     random.seed(options.seed)
+    cf.sync_attribute_dfvs()
+    cf.ped_attribute_dict.clear()
 
     global results_folder_for_next_sim
     #probabilities_file = open(results_folder_for_next_sim + '/probabilities-' + results_folder_for_next_sim.rsplit('/', 1)[-1] + '.csv', 'w', newline='')
@@ -749,7 +799,9 @@ def run():
 
             traci.simulationStep()  # Step ahead in simulation
 
-            if not cf.guiOn and traci.simulation.getTime() % cf.update_delay == 0 and verbosity >= Verbosity.NORMAL:
+            if (not cf.guiOn and cf.update_delay > 0
+                    and traci.simulation.getTime() % cf.update_delay == 0
+                    and verbosity >= Verbosity.NORMAL):
                 print("-----------------------------------------------")
                 print("Simulation step: " + str(step + 1))
 
@@ -762,9 +814,14 @@ def run():
             terminated_vehicles = last_step_vehicles - set(vehicles)
             terminated_pedestrians = last_step_pedestrians - set(pedestrians)
 
-            # remove pedestrians that left the simulation from ped_attribute_dict
+            # remove pedestrians that left the simulation from all tracking structures
             for terminated_pedestrian in terminated_pedestrians:
-                del cf.ped_attribute_dict[terminated_pedestrian]
+                cf.ped_attribute_dict.pop(terminated_pedestrian, None)
+                waiting_pedestrians.pop(terminated_pedestrian, None)
+                for crossing_key in list(crossing_waiting_dict.keys()):
+                    crossing_waiting_dict[crossing_key].discard(terminated_pedestrian)
+                    if not crossing_waiting_dict[crossing_key]:
+                        del crossing_waiting_dict[crossing_key]
 
             # remove vehicles that left the simulation from avs and ehmi
             avs = avs - terminated_vehicles
@@ -785,7 +842,7 @@ def run():
                 # sorted() so that av_crossing_scenario does not depend on set iteration order
                 for incoming_lane in sorted(crossing_dict[crossing + "_0"]):
                     closest_vehicle = ""
-                    furthest_distance_from_start_of_lane = 0
+                    furthest_distance_from_start_of_lane = -1.0
                     # find vehicle closest to crossing
                     for vehicle in traci.lane.getLastStepVehicleIDs(incoming_lane):
                         distance_from_start_of_lane = traci.vehicle.getLanePosition(vehicle)
@@ -930,7 +987,7 @@ def run():
                                      cf.ped_attribute_dict[pedestrian]["vision"],
                                      cf.vision_dfvs[cf.ped_attribute_dict[pedestrian]["vision"]],
                                      cf.ped_attribute_dict[pedestrian]["age"],
-                                     cf.attribute_dict["age"][cf.ped_attribute_dict[pedestrian]["age"] - 6][2],
+                                     cf.get_age_dfv(cf.ped_attribute_dict[pedestrian]["age"]),
                                      round(general_defiance_factors["group_size_defiance_factor"], 4),
                                      round(general_defiance_factors["ttc_defiance_factor"], 4),
                                      general_defiance_factors["ehmi_defiance_factor"],
@@ -1050,15 +1107,20 @@ def get_current_simulation_name() -> str:
 
 # creates new folder for results in next simulation
 def get_new_results_folder():
-    #data_output_path = cf.resultsFolderPath + "/" + get_current_simulation_name() + "-avd" + str(cf.av_density) + "-ed" + str(cf.ehmi_density) + "-" + time.strftime("%Y%m%d-%H%M%S")
-    #data_output_path = os.path.join(cf.resultsFolderPath,"{}-avd{}-ed{}-{}".format(get_current_simulation_name(), av_density, ehmi_density, time.strftime("%Y%m%d-%H%M%S")))
-    data_output_path = os.path.join(cf.resultsFolderPath, "{}-avd{:.3f}-ed{:.3f}-dss{:.3f}-{}".format(get_current_simulation_name(), av_density, ehmi_density, defiance_step_size, time.strftime("%Y%m%d-%H%M%S")))
-
-    if not os.path.exists(data_output_path):
-        os.makedirs(data_output_path)
-        return data_output_path
-    else:
-        return ""
+    base_name = "{}-avd{:.3f}-ed{:.3f}-dss{:.3f}-{}".format(
+        get_current_simulation_name(),
+        av_density,
+        ehmi_density,
+        defiance_step_size,
+        time.strftime("%Y%m%d-%H%M%S"),
+    )
+    data_output_path = os.path.join(cf.resultsFolderPath, base_name)
+    suffix = 2
+    while os.path.exists(data_output_path):
+        data_output_path = os.path.join(cf.resultsFolderPath, f"{base_name}-{suffix}")
+        suffix += 1
+    os.makedirs(data_output_path)
+    return data_output_path
 
 
 def generate_start_config(sumo_binary: str) -> list[str]:
@@ -1158,9 +1220,9 @@ def check_gui():
 
 # updates information data for gui during simulation
 def update_general_numbers(av_num, ehmi_num):
-    if int(traci.simulation.getTime()) % cf.update_delay == 0:
+    if cf.update_delay > 0 and int(traci.simulation.getTime()) % cf.update_delay == 0:
         gui.total_vehicles = traci.vehicle.getIDCount()
-        gui.total_pedestrians = len(traci.person.getIDList())
+        gui.total_pedestrians = traci.person.getIDCount()
         gui.total_av = av_num
         gui.total_ehmi = ehmi_num
 
@@ -1176,6 +1238,21 @@ def start_cgui():
                 sys.exit()
             case 'restart':
                 gui.close_cgui()
+
+
+def build_sweep_values(start: float, step_size: float) -> list[float]:
+    """Build an inclusive parameter grid in ``[start, 1.0]`` without floating-point drift."""
+    if step_size == 0.0:
+        return [round(start, 10)]
+    values: list[float] = []
+    index = 0
+    while True:
+        candidate = start + index * step_size
+        if candidate > 1.0 + 1e-9:
+            break
+        values.append(1.0 if candidate >= 1.0 - 1e-9 else round(candidate, 10))
+        index += 1
+    return values
 
 
 # initialize simulation
@@ -1198,13 +1275,13 @@ def init_sim():
         cf.sumocfgPath = options.scenario_path
         scenario = options.scenario_path
 
-    if options.routing_threads and options.rerouting_threads:
+    if options.routing_threads is not None and options.rerouting_threads is not None:
         sys.exit("Can only choose either routing or rerouting as multithread options.")
 
-    if options.routing_threads:
+    if options.routing_threads is not None:
         cf.multithreading_routing_active = True
         cf.routing_threads = options.routing_threads
-    elif options.rerouting_threads:
+    elif options.rerouting_threads is not None:
         cf.multithreading_rerouting_active = True
         cf.rerouting_threads = options.rerouting_threads
 
@@ -1227,8 +1304,7 @@ def init_sim():
         defiance_step_size = 0
         base_automated_vehicle_defiance = cf.base_automated_vehicle_defiance
 
-    # create new folder and save path to put results into folder later. If folder with
-    # same name exists -> interrupt initialization
+    # create new folder and save path to put results into folder later.
     global results_folder_for_next_sim
     results_folder_for_next_sim = get_new_results_folder()
     if results_folder_for_next_sim == "":
@@ -1241,7 +1317,7 @@ def init_sim():
     if cf.run_sim_until_step == -1:
         cf.run_sim_until_step = 3600 # if no last timestep is found anywhere, run until step 3600 if not stopped
 
-    if options.time_steps:
+    if options.time_steps is not None:
         cf.run_sim_until_step = options.time_steps
 
     global verbosity
@@ -1260,37 +1336,25 @@ def init_sim():
     if verbosity >= Verbosity.VERBOSE:
         print("crossing dict: " + str(crossing_dict))
 
-
     if options.loop:
-        while av_density <= 1.0:
-            while ehmi_density <= 1.0:
-                while base_automated_vehicle_defiance <= 1.0:
-                    if av_density == options.start_density \
-                            and base_automated_vehicle_defiance == options.start_defiance \
-                            and ehmi_density == options.start_ehmi:
+        av_values = build_sweep_values(options.start_density, av_step_size)
+        ehmi_values = build_sweep_values(options.start_ehmi, ehmi_step_size)
+        defiance_values = build_sweep_values(options.start_defiance, defiance_step_size)
+        first_iteration = True
+        for av_val in av_values:
+            av_density = av_val
+            for ehmi_val in ehmi_values:
+                ehmi_density = ehmi_val
+                for defiance_val in defiance_values:
+                    base_automated_vehicle_defiance = defiance_val
+                    if first_iteration:
+                        first_iteration = False
                         run()
                     else:
                         results_folder_for_next_sim = get_new_results_folder()
-                        if results_folder_for_next_sim == "":
-                            # an unchecked "" here made the run write probabilities-.csv into the working
-                            # directory and silently overwrite the previous sweep step
-                            sys.exit("Could not create a results folder for the next loop iteration "
-                                     "(a folder with the same name already exists). Aborting.")
                         traci_start_config = generate_start_config(sumo_binary)
                         traci.start(traci_start_config)
                         run()
-                    if defiance_step_size == 0.0:
-                        break
-                    base_automated_vehicle_defiance += defiance_step_size
-                base_automated_vehicle_defiance = options.start_defiance
-                if ehmi_step_size == 0.0:
-                    break
-                ehmi_density += ehmi_step_size
-            ehmi_density = options.start_ehmi
-            base_automated_vehicle_defiance = options.start_defiance
-            if av_step_size == 0.0:
-                break
-            av_density += av_step_size
     else:
         run()
 

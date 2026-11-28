@@ -133,8 +133,65 @@ vision_dfvs = {"impaired": impaired_vision_dfv, "healthy": healthy_vision_dfv}
 
 attribute_dict = {}     # existing attributes
                         # ([attribute name, relative occurance, defiance factor], [...], ...)
-attribute_dict["gender"] = (["male", 0.475, 1.8], ["female", 0.475, 1.0], ["other", 0.05, 1.4])
-attribute_dict["vision"] = (["impaired", 0.02, 1.2], ["healthy", 0.98, 1.0])
+attribute_dict["gender"] = (
+    ["male", 0.475, male_gender_dfv],
+    ["female", 0.475, female_gender_dfv],
+    ["other", 0.05, other_gender_dfv],
+)
+attribute_dict["vision"] = (
+    ["impaired", 0.02, impaired_vision_dfv],
+    ["healthy", 0.98, healthy_vision_dfv],
+)
+_synced_scalar_dfvs = (
+    male_gender_dfv,
+    female_gender_dfv,
+    other_gender_dfv,
+    impaired_vision_dfv,
+    healthy_vision_dfv,
+)
+
+
+def sync_attribute_dfvs() -> None:
+    """Synchronize derived lookup tables when scalar gender or vision DFVs change."""
+    global _synced_scalar_dfvs
+    current = (
+        male_gender_dfv,
+        female_gender_dfv,
+        other_gender_dfv,
+        impaired_vision_dfv,
+        healthy_vision_dfv,
+    )
+    if current == _synced_scalar_dfvs:
+        return
+    gender_dfvs["male"] = male_gender_dfv
+    gender_dfvs["female"] = female_gender_dfv
+    gender_dfvs["other"] = other_gender_dfv
+    vision_dfvs["impaired"] = impaired_vision_dfv
+    vision_dfvs["healthy"] = healthy_vision_dfv
+    if "gender" in attribute_dict and len(attribute_dict["gender"]) == 3:
+        attribute_dict["gender"] = (
+            [attribute_dict["gender"][0][0], attribute_dict["gender"][0][1], male_gender_dfv],
+            [attribute_dict["gender"][1][0], attribute_dict["gender"][1][1], female_gender_dfv],
+            [attribute_dict["gender"][2][0], attribute_dict["gender"][2][1], other_gender_dfv],
+        )
+    if "vision" in attribute_dict and len(attribute_dict["vision"]) == 2:
+        attribute_dict["vision"] = (
+            [attribute_dict["vision"][0][0], attribute_dict["vision"][0][1], impaired_vision_dfv],
+            [attribute_dict["vision"][1][0], attribute_dict["vision"][1][1], healthy_vision_dfv],
+        )
+    _synced_scalar_dfvs = current
+
+
+def get_age_dfv(age: int) -> float:
+    """Return the defiance factor configured for ``age`` in ``attribute_dict['age']``."""
+    entries = attribute_dict["age"]
+    index = age - 6
+    if 0 <= index < len(entries) and entries[index][0] == age:
+        return entries[index][2]
+    for entry in entries:
+        if entry[0] == age:
+            return entry[2]
+    raise KeyError(f"No defiance factor configured for pedestrian age {age}")
 # [age, number in population, dfv]
 attribute_dict["age"] = ([6, 863000, 0.6], [7, 810000, 0.65], [8, 802000, 0.7], [9, 775000, 0.75],
                          [10, 774000, 0.8], [11, 757000, 0.85], [12, 774000, 0.9], [13, 763000, 0.95],
