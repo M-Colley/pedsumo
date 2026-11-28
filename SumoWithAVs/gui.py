@@ -924,20 +924,36 @@ def run_cgui() -> str:
                 continue
             try:
                 loops_to_add = int(values['loop_count'])
+                update_delay_val = int(values['update_delay'])
+                last_timestep_val = int(values['last_timestep'])
+                int_fields = {
+                    "waiting_time_accepted_value",
+                    "smombie_start_age",
+                    "smombie_peak_age",
+                    "smombie_end_age",
+                }
+                for elem in adjustable_config_values:
+                    raw_val = values['adjustable'][elem]
+                    if raw_val == "":
+                        raise ValueError(f"Empty value for {elem}")
+                    if elem in int_fields:
+                        int(raw_val)
+                    else:
+                        float(raw_val)
                 for _ in range(loops_to_add):
                     num_of_loops += 1
-                    run_configuration = list()
+                    run_configuration = []
                     selected_index = values['selected_scenario']
                     run_configuration.append(cf.scenarios[selected_index][0])
                     run_configuration.append(cf.scenarios[selected_index][1])
-                    run_configuration.append(int(values['update_delay']))
-                    run_configuration.append(int(values['last_timestep']))
+                    run_configuration.append(update_delay_val)
+                    run_configuration.append(last_timestep_val)
                     for elem in adjustable_config_values:
                         run_configuration.append(values['adjustable'][elem])
                     loop_data.append(run_configuration)
                 numeric_error_msg = ""
                 cgui.set_error_message("")
-            except Exception:
+            except (ValueError, TypeError):
                 numeric_error_msg = "(!ERROR: all values must be numeric!) "
                 cgui.set_error_message(numeric_error_msg)
                 return 'restart'
@@ -955,6 +971,7 @@ def run_cgui() -> str:
             cf.run_sim_until_step = current_run_config[3]
             for i, elem in enumerate(adjustable_config_values):
                 adjust_config_value(elem, 'adjust', current_run_config[4 + i])
+            cf.sync_attribute_dfvs()
             loop_data.pop(0)
             num_of_loops -= 1
             in_loop = num_of_loops != 0
@@ -978,14 +995,20 @@ def run_cgui() -> str:
             if values['update_delay']:
                 try:
                     cf.update_delay = int(values['update_delay'])
-                except Exception:
-                    pass
+                except (ValueError, TypeError):
+                    numeric_error_msg = "(!ERROR: all values must be numeric!) "
+                    if cgui is not None:
+                        cgui.set_error_message(numeric_error_msg)
+                    return 'restart'
 
             if values['last_timestep']:
                 try:
                     cf.run_sim_until_step = int(values['last_timestep'])
-                except Exception:
-                    pass
+                except (ValueError, TypeError):
+                    numeric_error_msg = "(!ERROR: all values must be numeric!) "
+                    if cgui is not None:
+                        cgui.set_error_message(numeric_error_msg)
+                    return 'restart'
 
             for elem in adjustable_config_values:
                 result = adjust_config_value(elem, 'adjust', values['adjustable'][elem])
@@ -994,6 +1017,7 @@ def run_cgui() -> str:
                     if cgui is not None:
                         cgui.set_error_message(numeric_error_msg)
                     return 'restart'
+            cf.sync_attribute_dfvs()
 
             selected_index = values['selected_scenario']
             current_sim = cf.scenarios[selected_index][0]
@@ -1044,6 +1068,7 @@ def vis_results():
     """
 
     figure = plt.figure("Crossed Events", figsize=(dv_size_x, dv_size_y))
+    figure.clf()
 
     plt.subplot(1, 2, 1)
 
@@ -1526,7 +1551,7 @@ def adjust_config_value(elem: str, action: str, new_value):
                             cf.healthy_vision_dfv = new_value
                         case 'text':
                             return "DFV for people with healthy vision (x >= 0.0)                                   "
-        except:
+        except (ValueError, TypeError):
             return "interrupt"  # interrupt if given value was not numerical
 
 

@@ -3,7 +3,7 @@ A Python library extending SUMO for the simulation of interaction between automa
 """
 # setuptools, not distutils: distutils was removed from the standard library in Python 3.12 and the
 # previous "from distutils.core import setup" only kept working through the setuptools compatibility shim.
-from setuptools import setup, find_packages
+from setuptools import find_packages, setup
 
 short_description = __doc__.split("\n")
 
@@ -56,5 +56,6 @@ setup(
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
         'Programming Language :: Python :: 3.13',
+        'Programming Language :: Python :: 3.14',
     ],
 )
