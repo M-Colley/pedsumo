@@ -238,30 +238,36 @@ def create_incoming_lanes_dictionary() -> dict[str, set[str]]:
     """
     Creates a dictionary containing a set of all incoming lanes into each unprioritized crossing in the simulation.
     """
-    cross_dict = {}
-    internal_foes_dict = {}
+    cross_dict: dict[str, set[str]] = {}
+    internal_foes_dict: dict[str, tuple[str, ...] | list[str]] = {}
+    foe_to_crossings: dict[str, list[str]] = {}
 
-    # get all lanes
-    for lane in traci.lane.getIDList():
-        # filter for crossings
+    lane_ids = traci.lane.getIDList()
+    for lane in lane_ids:
         if is_crossing_lane(lane):
-            internal_foes_dict[lane] = traci.lane.getInternalFoes(lane)
+            foes = traci.lane.getInternalFoes(lane)
+            internal_foes_dict[lane] = foes
+            for foe in foes:
+                if foe:
+                    foe_to_crossings.setdefault(foe, []).append(lane)
     if verbosity >= Verbosity.VERBOSE:
         print("internal foes dict: " + str(internal_foes_dict))
 
-    # iterate through all lanes
-    for lane in traci.lane.getIDList():
-        # for each lane get all successors
+    if not foe_to_crossings:
+        return cross_dict
+
+    # Internal, crossing, and walkingarea lanes start with ':' and never enter an unprioritized
+    # crossing with prioritized ('M') vehicle links; skipping them avoids tens of thousands of IPC
+    # round-trips on city-scale networks.
+    for lane in lane_ids:
+        if lane.startswith(":"):
+            continue
         for successor_tuple in traci.lane.getLinks(lane):
-            # filter for unprioritized crossings only
             if successor_tuple[5] == 'M':
                 internal_successor = successor_tuple[4]
-                if internal_successor != '':
-                    # look if successor is an internal foe of a crossing
-                    for crossing in internal_foes_dict:
-                        if internal_successor in internal_foes_dict.get(crossing):
-                            # add original lane to value set of the crossing
-                            cross_dict.setdefault(crossing, set()).add(lane)
+                if internal_successor in foe_to_crossings:
+                    for crossing in foe_to_crossings[internal_successor]:
+                        cross_dict.setdefault(crossing, set()).add(lane)
 
     return cross_dict
 
@@ -298,6 +304,23 @@ def adjust_newly_added_entities(vehicles: set[str], last_step_vehicles: set[str]
         generate_pedestrian_attributes(new_pedestrian)
 
 
+VAR_NEXT_EDGE = 0xC1
+
+
+def _get_person_next_edge(pedestrian: str) -> str:
+    """Return ``pedestrian``'s next edge, using TraCI subscription results when available."""
+    if _RUNTIME_CACHE.active and _RUNTIME_CACHE.person_subscriptions_supported:
+        sub_results = _RUNTIME_CACHE.step_person_subscriptions
+        if sub_results is not None:
+            ped_sub = sub_results.get(pedestrian)
+            if ped_sub is not None and VAR_NEXT_EDGE in ped_sub:
+                return ped_sub[VAR_NEXT_EDGE]
+        if pedestrian not in _RUNTIME_CACHE.subscribed_pedestrians:
+            traci.person.subscribe(pedestrian, (VAR_NEXT_EDGE,))
+            _RUNTIME_CACHE.subscribed_pedestrians.add(pedestrian)
+    return traci.person.getNextEdge(pedestrian)
+
+
 def find_pedestrians_about_to_enter_unprioritized_crossing(pedestrians: set[str], waiting_pedestrians: dict[str, int],
                                                            crossing_waiting_dict: dict[str, set[str]]):
     """
@@ -310,11 +333,10 @@ def find_pedestrians_about_to_enter_unprioritized_crossing(pedestrians: set[str]
     :param waiting_pedestrians: dictionary mapping pedestrian ID to their waiting time
     :param crossing_waiting_dict: dictionary mapping crossings to a set of the waiting pedestrian's IDs
     """
-    # loop through all pedestrians not known to be about to cross
-    not_waiting_pedestrians = sorted(set(pedestrians) - set(waiting_pedestrians.keys()))
-    for pedestrian in not_waiting_pedestrians:
-        # filters for pedestrians about to enter a crossing
-        next_edge = traci.person.getNextEdge(pedestrian)
+    for pedestrian in pedestrians:
+        if pedestrian in waiting_pedestrians:
+            continue
+        next_edge = _get_person_next_edge(pedestrian)
         if next_edge + "_0" in crossing_dict:
             crossing_waiting_dict.setdefault(next_edge, set()).add(pedestrian)
             waiting_pedestrians[pedestrian] = 0
@@ -329,16 +351,18 @@ def reset_crossed_pedestrians(waiting_pedestrians: dict[str, int], crossing_wait
     :param waiting_pedestrians: dictionary mapping pedestrian ID to their waiting time
     :param crossing_waiting_dict: dictionary mapping crossings to a set of the waiting pedestrian's IDs
     """
-    for pedestrian in waiting_pedestrians.copy():
-        # if pedestrian is no longer about to enter crossing
-        next_edge = traci.person.getNextEdge(pedestrian)
+    for pedestrian in list(waiting_pedestrians.keys()):
+        next_edge = _get_person_next_edge(pedestrian)
         if next_edge + "_0" not in crossing_dict:
-            # remove said pedestrian from all waiting lists
-            del(waiting_pedestrians[pedestrian])
-            for crossing in crossing_waiting_dict:
-                if pedestrian in crossing_waiting_dict[crossing]:
-                    crossing_waiting_dict[crossing].remove(pedestrian)
-            # reset changed attributes
+            del waiting_pedestrians[pedestrian]
+            _RUNTIME_CACHE.altered_pedestrians.discard(pedestrian)
+            empty_crossings = []
+            for crossing, waiting_set in crossing_waiting_dict.items():
+                waiting_set.discard(pedestrian)
+                if not waiting_set:
+                    empty_crossings.append(crossing)
+            for crossing in empty_crossings:
+                del crossing_waiting_dict[crossing]
             traci.person.setColor(pedestrian, cf.default_pedestrian_color)
             traci.person.setParameter(pedestrian, "junctionModel.ignoreTypes", "")
 
@@ -505,6 +529,65 @@ def get_ped_speed_defiance_factor(pedestrian: str) -> float:
         return 1.0
 
 
+class _RuntimeCache:
+    """Simulation-scoped cache for static SUMO geometry and TraCI subscriptions."""
+
+    def __init__(self) -> None:
+        self.active = False
+        self.lane_lengths: dict[str, float] = {}
+        self.vehicle_front_areas: dict[str, float] = {}
+        self.altered_pedestrians: set[str] = set()
+        self.subscribed_pedestrians: set[str] = set()
+        self.step_person_subscriptions: dict[str, dict[int, str]] | None = None
+        self.person_subscriptions_supported = False
+        self.ignore_types_param: str | None = None
+
+    def reset(self, *, active: bool) -> None:
+        self.active = active
+        self.lane_lengths.clear()
+        self.vehicle_front_areas.clear()
+        self.altered_pedestrians.clear()
+        self.subscribed_pedestrians.clear()
+        self.step_person_subscriptions = None
+        self.person_subscriptions_supported = active and (
+            hasattr(traci.person, "subscribe") and hasattr(traci.person, "getAllSubscriptionResults")
+        )
+        self.ignore_types_param = None
+
+
+_RUNTIME_CACHE = _RuntimeCache()
+
+
+def _get_lane_length(lane_id: str) -> float:
+    if _RUNTIME_CACHE.active:
+        cached = _RUNTIME_CACHE.lane_lengths.get(lane_id)
+        if cached is not None:
+            return cached
+        length = traci.lane.getLength(lane_id)
+        _RUNTIME_CACHE.lane_lengths[lane_id] = length
+        return length
+    return traci.lane.getLength(lane_id)
+
+
+def _get_vehicle_front_area(vehicle_id: str) -> float:
+    if _RUNTIME_CACHE.active:
+        cached = _RUNTIME_CACHE.vehicle_front_areas.get(vehicle_id)
+        if cached is not None:
+            return cached
+        area = traci.vehicle.getWidth(vehicle_id) * traci.vehicle.getHeight(vehicle_id)
+        _RUNTIME_CACHE.vehicle_front_areas[vehicle_id] = area
+        return area
+    return traci.vehicle.getWidth(vehicle_id) * traci.vehicle.getHeight(vehicle_id)
+
+
+def _get_ignore_types_param() -> str:
+    if _RUNTIME_CACHE.active:
+        if _RUNTIME_CACHE.ignore_types_param is None:
+            _RUNTIME_CACHE.ignore_types_param = " ".join(traci.vehicletype.getIDList())
+        return _RUNTIME_CACHE.ignore_types_param
+    return " ".join(traci.vehicletype.getIDList())
+
+
 def get_street_width_defiance_factor(crossing: str) -> float:
     """
     Calculates the street width at the given crossing and compares it to the configured neutral street width.
@@ -513,7 +596,7 @@ def get_street_width_defiance_factor(crossing: str) -> float:
 
     :param crossing: string ID of the current crossing
     """
-    crossing_length = traci.lane.getLength(crossing + "_0")
+    crossing_length = _get_lane_length(crossing + "_0")
     width_factor_to_neutral = crossing_length / cf.neutral_street_width     # in germany most streets are 3.5m wide
     return 1 / width_factor_to_neutral                                      # 3.5m -> 2.0   14m -> 0.5
 
@@ -527,7 +610,7 @@ def get_vehicle_size_defiance_factor(closest_vehicle: str) -> float:
 
     :param closest_vehicle: vehicle string ID of the closest vehicle to the crossing
     """
-    vehicle_front_area = traci.vehicle.getWidth(closest_vehicle) * traci.vehicle.getHeight(closest_vehicle)
+    vehicle_front_area = _get_vehicle_front_area(closest_vehicle)
     area_difference_to_neutral = abs((cf.neutral_vehicle_size - vehicle_front_area))
     if vehicle_front_area < cf.neutral_vehicle_size:                        # vehicle is smaller than neutral
         if vehicle_front_area <= cf.small_vehicle_size:                     # vehicle is smaller than small vehicles
@@ -735,6 +818,7 @@ def run():
                             'attribute_defiance_factor', 'probability_estimation_method', 'random_seed']
     probabilities_writer.writerow(probabilities_header)
 
+    _RUNTIME_CACHE.reset(active=True)
     try:
         sim_start_time = time.perf_counter()
 
@@ -837,10 +921,14 @@ def run():
                                                                             group_size, ehmi, incoming_lanes)
                     # look at each waiting pedestrian individually
                     # sorted() so each pedestrian consumes the same random draw on every run
+                    if _RUNTIME_CACHE.person_subscriptions_supported:
+                        _RUNTIME_CACHE.step_person_subscriptions = traci.person.getAllSubscriptionResults()
                     for pedestrian in sorted(crossing_waiting_dict[crossing]):
                         # skip pedestrians that have already decided to cross in an earlier simulation step, but have yet
                         # to step on the crossing itself
-                        if traci.person.getColor(pedestrian) == cf.altered_pedestrian_color:
+                        if pedestrian in _RUNTIME_CACHE.altered_pedestrians:
+                            continue
+                        if not _RUNTIME_CACHE.active and traci.person.getColor(pedestrian) == cf.altered_pedestrian_color:
                             continue
                         # calculate all defiance factors individual for the person thinking about crossing the road
                         individual_defiance_factors = get_individual_defiance_factors(pedestrian, waiting_pedestrians)
@@ -905,12 +993,14 @@ def run():
                             dangerous_situation = False
 
                         try:
+                            ped_pos = traci.person.getPosition(pedestrian)
+                            veh_pos = traci.vehicle.getPosition(closest_vehicle_total)
                             entry = [datetime.now(), step, scenario, pedestrian, crossing, round(crossing_probability, 4),
                                      round(effective_crossing_probability, 4), crossing_decision, dangerous_situation,
-                                     waiting_pedestrians[pedestrian], round(traci.person.getPosition(pedestrian)[0]),
-                                     round(traci.person.getPosition(pedestrian)[1]),
-                                     round(traci.vehicle.getPosition(closest_vehicle_total)[0]),
-                                     round(traci.vehicle.getPosition(closest_vehicle_total)[1]), av_density, ehmi_density,
+                                     waiting_pedestrians[pedestrian], round(ped_pos[0]),
+                                     round(ped_pos[1]),
+                                     round(veh_pos[0]),
+                                     round(veh_pos[1]), av_density, ehmi_density,
                                      base_automated_vehicle_defiance, cf.driver_reaction_time,
                                      cf.group_size_dfv_two_to_three, cf.group_size_dfv_over_three, cf.ehmi_dfv,
                                      cf.ttc_lower_extreme_time, cf.ttc_lower_bound_time, cf.ttc_upper_bound_time,
@@ -989,14 +1079,21 @@ def run():
 
                             try:
                                 traci.person.setColor(pedestrian, cf.altered_pedestrian_color)
-                                vehicle_types = traci.vehicletype.getIDList()
+                                _RUNTIME_CACHE.altered_pedestrians.add(pedestrian)
                                 # make pedestrian ignore all vehicles in the simulation (break traffic rules)
-                                traci.person.setParameter(pedestrian, "junctionModel.ignoreTypes", " ".join(vehicle_types))
+                                traci.person.setParameter(
+                                    pedestrian,
+                                    "junctionModel.ignoreTypes",
+                                    _get_ignore_types_param(),
+                                )
                             except traci.TraCIException as e:
+                                _RUNTIME_CACHE.altered_pedestrians.discard(pedestrian)
                                 print("something went wrong when trying to change " + pedestrian + ": " + repr(e))
                                 crossing_waiting_dict[crossing].remove(pedestrian)
                                 break
 
+            if _RUNTIME_CACHE.person_subscriptions_supported:
+                _RUNTIME_CACHE.step_person_subscriptions = traci.person.getAllSubscriptionResults()
             reset_crossed_pedestrians(waiting_pedestrians, crossing_waiting_dict)
 
             last_step_vehicles = set(vehicles)          # save current vehicles for the next simulation step
@@ -1008,6 +1105,7 @@ def run():
         time_elapsed = int(sim_end_time - sim_start_time)
         print("Simulation " + get_current_simulation_name() + " lasted " + str(dt.timedelta(seconds=time_elapsed)) + " and " + str(crossing_incidents) + " crossing incidents occured.")
     finally:
+        _RUNTIME_CACHE.reset(active=False)
         # close in a finally so the rows collected so far survive an aborted or interrupted run
         probabilities_file.close()
     end_simulation()
