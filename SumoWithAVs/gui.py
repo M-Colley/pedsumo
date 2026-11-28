@@ -1033,19 +1033,9 @@ def get_avg_of_age_crossings(start_age: int, end_age: int) -> float:
     :param start_age: Starting age of age group.
     :param end_age: Ending age of age group.
     """
-
-    crossing_cases: int = 0
-    num_of_ages: int = end_age - start_age + 1
-
-    i = 0
-    while start_age + i != end_age + 1:
-        for elem in ages:
-            if elem[0] == start_age + i:
-                crossing_cases += elem[1]
-                break
-        i += 1
-
-    return float(crossing_cases/num_of_ages)
+    num_of_ages = end_age - start_age + 1
+    crossing_cases = sum(elem[1] for elem in ages if start_age <= elem[0] <= end_age)
+    return float(crossing_cases / num_of_ages)
 
 
 def vis_results():
