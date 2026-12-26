@@ -300,6 +300,26 @@ done
 > reproducible; earlier results are not comparable at the level of individual decisions.
 
 
+### eHMI channels
+
+By default, every pedestrian notices an eHMI. `--ehmi_channels` sets the channels that the eHMI uses.
+Pedestrians with impaired vision then do not notice the visual channel, and pedestrians with impaired
+hearing do not notice the auditory channel. `ehmi_dfv` applies only to pedestrians who notice at least
+one channel:
+
+```console
+python main.py --nogui --scenario Ulm --ehmi_channels visual
+python main.py --nogui --scenario Ulm --ehmi_channels visual auditory
+```
+
+The option also draws the hearing of each pedestrian (`hearing_attribute` in `config.py`, 5% impaired,
+[WHO](https://www.who.int/news-room/fact-sheets/detail/deafness-and-hearing-loss)). The columns `vision`,
+`hearing`, `ehmi_channels` and `ehmi_defiance_factor` of `probabilities.csv` allow a comparison by group.
+
+Two assumptions limit the results: the same `ehmi_dfv` applies to every channel, and vision, hearing and
+age are drawn independently of each other.
+
+
 ### Running headless
 
 The configuration and simulation GUIs are imported only when they are actually shown, so a `--nogui`
