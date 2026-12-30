@@ -1,0 +1,154 @@
+[
+  {
+    "scenario_id": "fixture_safe_cross_aligned",
+    "opportunity_window_id": "win_safe_cross_01",
+    "waiting_frames_collapsed": 0,
+    "pre_decision_trajectory": [
+      {
+        "time_s": 10.0,
+        "vehicle_id": "av_0",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 100.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 11.0,
+        "vehicle_id": "av_0",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 90.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 12.0,
+        "vehicle_id": "av_0",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 80.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      }
+    ],
+    "pre_decision_tta_s": 8.0,
+    "assumed_crossing_time_s": 6.4,
+    "signal": "yield_go",
+    "opportunity_label": "safe",
+    "action": "cross",
+    "delay": 0.0,
+    "conflict_indicator": false
+  },
+  {
+    "scenario_id": "fixture_safe_wait_misleading_stop",
+    "opportunity_window_id": "win_safe_wait_01",
+    "waiting_frames_collapsed": 4,
+    "pre_decision_trajectory": [
+      {
+        "time_s": 20.0,
+        "vehicle_id": "av_1",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 76.0,
+        "speed_mps": 8.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 21.0,
+        "vehicle_id": "av_1",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 68.0,
+        "speed_mps": 8.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 22.0,
+        "vehicle_id": "av_1",
+        "lane_id": "E2_1",
+        "distance_to_crossing_m": 60.0,
+        "speed_mps": 8.0,
+        "emergency_decel_mps2": 9.0
+      }
+    ],
+    "pre_decision_tta_s": 7.5,
+    "assumed_crossing_time_s": 6.4,
+    "signal": "do_not_cross",
+    "opportunity_label": "safe",
+    "action": "wait",
+    "delay": 4.0,
+    "conflict_indicator": false
+  },
+  {
+    "scenario_id": "fixture_unsafe_cross_misleading_go",
+    "opportunity_window_id": "win_unsafe_cross_01",
+    "waiting_frames_collapsed": 0,
+    "pre_decision_trajectory": [
+      {
+        "time_s": 30.0,
+        "vehicle_id": "av_2",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 33.0,
+        "speed_mps": 12.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 31.0,
+        "vehicle_id": "av_2",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 21.0,
+        "speed_mps": 12.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 32.0,
+        "vehicle_id": "av_2",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 9.0,
+        "speed_mps": 12.0,
+        "emergency_decel_mps2": 9.0
+      }
+    ],
+    "pre_decision_tta_s": 0.75,
+    "assumed_crossing_time_s": 6.4,
+    "signal": "yield_go",
+    "opportunity_label": "unsafe",
+    "action": "cross",
+    "delay": 0.0,
+    "conflict_indicator": true
+  },
+  {
+    "scenario_id": "fixture_unsafe_wait_aligned",
+    "opportunity_window_id": "win_unsafe_wait_01",
+    "waiting_frames_collapsed": 5,
+    "pre_decision_trajectory": [
+      {
+        "time_s": 40.0,
+        "vehicle_id": "av_3",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 65.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 41.0,
+        "vehicle_id": "av_3",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 55.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      },
+      {
+        "time_s": 42.0,
+        "vehicle_id": "av_3",
+        "lane_id": "-E3_1",
+        "distance_to_crossing_m": 45.0,
+        "speed_mps": 10.0,
+        "emergency_decel_mps2": 9.0
+      }
+    ],
+    "pre_decision_tta_s": 4.5,
+    "assumed_crossing_time_s": 6.4,
+    "signal": "do_not_cross",
+    "opportunity_label": "unsafe",
+    "action": "wait",
+    "delay": 5.0,
+    "conflict_indicator": false
+  }
+]
