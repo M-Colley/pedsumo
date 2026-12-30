@@ -71,6 +71,12 @@ base_automated_vehicle_defiance = 0.4
 
 ehmi_dfv = 1.3                      # pedestrians are more likely to cross when confronted with an ehmi
 
+# channels of the ehmi, e.g. ("visual",) or ("visual", "auditory")
+# None: every pedestrian notices the ehmi
+ehmi_channels = None
+# attribute that has to be healthy to notice a channel
+ehmi_channel_attributes = {"visual": "vision", "auditory": "hearing"}
+
 walking_pedestrian_dfv = 1.2        # momentum encourages more dangerous crossings
 
 group_size_dfv_two_to_three = 1.2   # being in a group increases crossing probability
@@ -217,6 +223,8 @@ attribute_dict["age"] = ([6, 863000, 0.6], [7, 810000, 0.65], [8, 802000, 0.7], 
                          [90, 187000, 0.6], [91, 158000, 0.6], [92, 136000, 0.6], [93, 104000, 0.6],
                          [94, 79000, 0.6], [95, 55000, 0.6], [96, 40000, 0.6], [97, 28000, 0.6],
                          [98, 18000, 0.6], [99, 12000, 0.6])
+# only drawn if ehmi_channels is set, share from https://www.who.int/news-room/fact-sheets/detail/deafness-and-hearing-loss
+hearing_attribute = (["impaired", 0.05, 1.0], ["healthy", 0.95, 1.0])
 # add more attributes: attribute_dict["attribute_category"] = (["attribute_name", likelihood to be applied, effect on respect for priority], [...])
 
 # do not change these

@@ -167,6 +167,11 @@ def get_options():
                             help="default = " + str(cf.random_seed) + ". Seed for the random number generator. "
                                  "Runs with the same seed, scenario and parameters are reproducible; vary the seed "
                                  "to obtain independent stochastic replications of the same configuration.")
+    arg_parser.add_argument("--ehmi_channels", dest="ehmi_channels", nargs="+", default=cf.ehmi_channels,
+                            choices=tuple(cf.ehmi_channel_attributes),
+                            help="Channels that the ehmi uses. Pedestrians with impaired vision do not notice the "
+                                 "visual channel, pedestrians with impaired hearing not the auditory one. "
+                                 "Without this option every pedestrian notices the ehmi.")
     arg_parser.add_argument("--prob_computation", dest="prob_computation", type=str, default="normal",
                             choices=("normal", "llm"), help="Method to determine the probability for a pedestrian to cross. Options are normal (default) and llm.")
     arg_parser.add_argument("--transformers_model", dest="transformers_model", type=str, default="declare-lab/flan-alpaca-large",
@@ -560,6 +565,18 @@ def get_ehmi_defiance_factor(closest_vehicle_total: str, ehmi: set[str]) -> floa
             return 1.0
 
 
+def notices_ehmi(pedestrian: str) -> bool:
+    """
+    Returns True if the given pedestrian can see or hear at least one channel of the ehmi.
+
+    :param pedestrian: string ID of the current pedestrian
+    """
+    if cf.ehmi_channels is None:
+        return True
+    attributes = cf.ped_attribute_dict[pedestrian]
+    return any(attributes[cf.ehmi_channel_attributes[channel]] == "healthy" for channel in cf.ehmi_channels)
+
+
 def get_ped_speed_defiance_factor(pedestrian: str) -> float:
     """
     Returns the walking pedestrian defiance factor as defined in config.py if the given pedestrian is currently moving.
@@ -788,7 +805,7 @@ def generate_prompt_for_crossing_decision(pedestrian: str, waiting_pedestrians: 
 		
     # get_ehmi_defiance_factor returns 1.0 when the closest vehicle has NO eHMI, so the 1.0 branch is the
     # "no interface" case. Getting this the wrong way round silently inverts every eHMI prompt.
-    if get_ehmi_defiance_factor(closest_vehicle, ehmi) == 1.0:
+    if get_ehmi_defiance_factor(closest_vehicle, ehmi) == 1.0 or not notices_ehmi(pedestrian):
         prompt_ehmi = "The approaching automated vehicle does not have an interface attached that communicates with you. "
     else:
         prompt_ehmi = "The approaching automated vehicle has an interface attached that communicates with you. "
@@ -834,6 +851,11 @@ def run():
 
     random.seed(options.seed)
     cf.sync_attribute_dfvs()
+    cf.ehmi_channels = options.ehmi_channels
+    if cf.ehmi_channels is not None:
+        # drawn for every set of channels, so that runs with the same seed start with the same pedestrians
+        cf.attribute_dict.setdefault("hearing", cf.hearing_attribute)
+    hearing_dfvs = {level: dfv for level, _, dfv in cf.hearing_attribute}
     cf.ped_attribute_dict.clear()
 
     global results_folder_for_next_sim
@@ -865,7 +887,8 @@ def run():
                             'street_width_defiance_factor', 'child_present_defiance_factor',
                             'vehicle_size_defiance_factor', 'occupancy_rate_defiance_factor',
                             'ped_speed_defiance_factor', 'smombie_defiance_factor', 'waiting_time_defiance_factor',
-                            'attribute_defiance_factor', 'probability_estimation_method', 'random_seed']
+                            'attribute_defiance_factor', 'probability_estimation_method', 'random_seed',
+                            'hearing', 'hearing_dfv', 'ehmi_channels']
     probabilities_writer.writerow(probabilities_header)
 
     _RUNTIME_CACHE.reset(active=True)
@@ -989,13 +1012,15 @@ def run():
                             continue
                         # calculate all defiance factors individual for the person thinking about crossing the road
                         individual_defiance_factors = get_individual_defiance_factors(pedestrian, waiting_pedestrians)
+                        ehmi_defiance_factor = general_defiance_factors["ehmi_defiance_factor"] \
+                            if notices_ehmi(pedestrian) else 1.0
                         # calculate the probability for the pedestrian to decide to cross the road
                         crossing_probability = -1.0						
                         if options.prob_computation == "normal":
                             crossing_probability = base_automated_vehicle_defiance \
                                                * general_defiance_factors["group_size_defiance_factor"] \
                                                * general_defiance_factors["ttc_defiance_factor"] \
-                                               * general_defiance_factors["ehmi_defiance_factor"] \
+                                               * ehmi_defiance_factor \
                                                * general_defiance_factors["street_width_defiance_factor"] \
                                                * general_defiance_factors["child_present_defiance_factor"] \
                                                * general_defiance_factors["vehicle_size_defiance_factor"] \
@@ -1018,7 +1043,7 @@ def run():
                                 crossing_probability = base_automated_vehicle_defiance \
                                                * general_defiance_factors["group_size_defiance_factor"] \
                                                * general_defiance_factors["ttc_defiance_factor"] \
-                                               * general_defiance_factors["ehmi_defiance_factor"] \
+                                               * ehmi_defiance_factor \
                                                * general_defiance_factors["street_width_defiance_factor"] \
                                                * general_defiance_factors["child_present_defiance_factor"] \
                                                * general_defiance_factors["vehicle_size_defiance_factor"] \
@@ -1052,6 +1077,7 @@ def run():
                         try:
                             ped_pos = traci.person.getPosition(pedestrian)
                             veh_pos = traci.vehicle.getPosition(closest_vehicle_total)
+                            hearing = cf.ped_attribute_dict[pedestrian].get("hearing", "")
                             entry = [datetime.now(), step, scenario, pedestrian, crossing, round(crossing_probability, 4),
                                      round(effective_crossing_probability, 4), crossing_decision, dangerous_situation,
                                      waiting_pedestrians[pedestrian], round(ped_pos[0]),
@@ -1080,7 +1106,7 @@ def run():
                                      cf.get_age_dfv(cf.ped_attribute_dict[pedestrian]["age"]),
                                      round(general_defiance_factors["group_size_defiance_factor"], 4),
                                      round(general_defiance_factors["ttc_defiance_factor"], 4),
-                                     general_defiance_factors["ehmi_defiance_factor"],
+                                     ehmi_defiance_factor,
                                      round(general_defiance_factors["street_width_defiance_factor"], 4),
                                      general_defiance_factors["child_present_defiance_factor"],
                                      round(general_defiance_factors["vehicle_size_defiance_factor"], 4),
@@ -1089,7 +1115,8 @@ def run():
                                      individual_defiance_factors["smombie_defiance_factor"],
                                      round(individual_defiance_factors["waiting_time_defiance_factor"], 4),
                                      round(individual_defiance_factors["attribute_defiance_factor"], 4),
-                                     options.prob_computation, options.seed]
+                                     options.prob_computation, options.seed,
+                                     hearing, hearing_dfvs.get(hearing, ""), " ".join(cf.ehmi_channels or ())]
                             probabilities_writer.writerow(entry)
                         except (traci.TraCIException, KeyError, IndexError, ValueError, OSError) as row_error:
                             # narrow the catch: a bare except also swallowed KeyboardInterrupt and SystemExit,
@@ -1117,7 +1144,7 @@ def run():
                                 print("Factors influencing the decision in value:")
                                 print("Group size: " + str(general_defiance_factors["group_size_defiance_factor"]))
                                 print("Time to collision: " + str(general_defiance_factors["ttc_defiance_factor"]))
-                                print("Ehmi: " + str(general_defiance_factors["ehmi_defiance_factor"]))
+                                print("Ehmi: " + str(ehmi_defiance_factor))
                                 print("Street width: " + str(general_defiance_factors["street_width_defiance_factor"]))
                                 print("Child present: " + str(general_defiance_factors["child_present_defiance_factor"]))
                                 print("Vehicle size: " + str(general_defiance_factors["vehicle_size_defiance_factor"]))

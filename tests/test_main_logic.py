@@ -273,9 +273,9 @@ class SmombieTests(MainLogicTestBase):
 
 
 class PromptTests(MainLogicTestBase):
-    def build_prompt(self, closest_vehicle, ehmi_set):
+    def build_prompt(self, closest_vehicle, ehmi_set, vision="healthy"):
         self.cf.ped_attribute_dict.clear()
-        self.cf.ped_attribute_dict["ped0"] = {"age": 30, "gender": "female"}
+        self.cf.ped_attribute_dict["ped0"] = {"age": 30, "gender": "female", "vision": vision}
         self.traci.lane.lengths = {"crossing0_0": 7.0}
         self.traci.vehicle.widths = {closest_vehicle: 1.8}
         self.traci.vehicle.heights = {closest_vehicle: 1.4}
@@ -299,12 +299,35 @@ class PromptTests(MainLogicTestBase):
         self.assertNotIn("does not have an interface attached", with_ehmi)
         self.assertIn("does not have an interface attached", without_ehmi)
 
+    def test_prompt_leaves_out_an_interface_that_the_pedestrian_does_not_notice(self):
+        self.set_config(ehmi_channels=["visual"])
+        self.assertIn("has an interface attached", self.build_prompt("veh0", {"veh0"}))
+        self.assertIn("does not have an interface attached", self.build_prompt("veh0", {"veh0"}, "impaired"))
+
     def test_prompt_reports_walking_state_correctly(self):
         self.traci.person.speeds = {"ped0": 0.0}
         self.assertIn("You are not walking.", self.build_prompt("veh0", set()))
         self.traci.person.speeds = {"ped0": 1.4}
         self.assertIn("You are walking.", self.build_prompt("veh0", set()))
         self.traci.person.speeds = {}
+
+
+class EhmiChannelTests(MainLogicTestBase):
+    def notices(self, channels, vision, hearing):
+        self.set_config(ehmi_channels=channels)
+        self.cf.ped_attribute_dict["ped0"] = {"vision": vision, "hearing": hearing}
+        return self.main.notices_ehmi("ped0")
+
+    def test_every_pedestrian_notices_the_ehmi_without_channels(self):
+        self.assertTrue(self.notices(None, "impaired", "impaired"))
+
+    def test_a_pedestrian_needs_one_channel_to_see_or_hear(self):
+        self.assertFalse(self.notices(["visual"], "impaired", "healthy"))
+        self.assertTrue(self.notices(["visual"], "healthy", "impaired"))
+        self.assertFalse(self.notices(["auditory"], "healthy", "impaired"))
+        self.assertTrue(self.notices(["visual", "auditory"], "impaired", "healthy"))
+        self.assertTrue(self.notices(["visual", "auditory"], "healthy", "impaired"))
+        self.assertFalse(self.notices(["visual", "auditory"], "impaired", "impaired"))
 
 
 class DeterminismTests(MainLogicTestBase):
